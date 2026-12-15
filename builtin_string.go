@@ -474,7 +474,7 @@ func (r *Runtime) stringproto_normalize(call FunctionCall) Value {
 	case unicodeString:
 		return s.normalize(f)
 	case *importedString:
-		if s.scanned && s.u == nil {
+		if s.scanned.Load() && s.u == nil {
 			return asciiString(s.s)
 		}
 		return newStringValue(f.String(s.s))

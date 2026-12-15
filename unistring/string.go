@@ -96,7 +96,10 @@ func NewFromRunes(s []rune) String {
 }
 
 func FromUtf16(b []uint16) String {
-	return String(unsafe.String((*byte)(unsafe.Pointer(&b[0])), len(b)*2))
+	if len(b) == 0 {
+		return ""
+	}
+	return String(unsafe.String((*byte)(unsafe.Pointer(unsafe.SliceData(b))), len(b)*2))
 }
 
 func (s String) String() string {
@@ -108,7 +111,7 @@ func (s String) String() string {
 }
 
 func (s String) AsUtf16() []uint16 {
-	if len(s) < 4 || len(s)&1 != 0 {
+	if len(s) < 4 || len(s)&1 != 0 || s[0] < 0xFE || s[1] < 0xFE {
 		return nil
 	}
 

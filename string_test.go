@@ -2,7 +2,9 @@ package goja
 
 import (
 	"math"
+	"io"
 	"strings"
+	"sync"
 	"testing"
 	"unicode/utf16"
 )
@@ -584,5 +586,125 @@ func BenchmarkCase(b *testing.B) {
 				_ = bm.s.toUpper()
 			}
 		})
+	}
+}
+
+func TestImportedStringConcurrentScanRace(t *testing.T) {
+	const goroutines = 32
+	const rounds = 40
+
+	vms := make([]*Runtime, goroutines)
+	for i := range vms {
+		vms[i] = New()
+	}
+
+	const asciiRaw = "abcdefghijklmnopqrstuvwxyz_0123456789_ascii"
+	const unicodeRaw = "café-über-naïve-résumé-0123456789_unicode"
+
+	for round := 0; round < rounds; round++ {
+		impASCII := New().ToValue(asciiRaw).(*importedString)
+		impASCII2 := New().ToValue(asciiRaw).(*importedString)
+		impUni := New().ToValue(unicodeRaw).(*importedString)
+		impUni2 := New().ToValue(unicodeRaw).(*importedString)
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(goroutines)
+		for g := 0; g < goroutines; g++ {
+			go func(id int, vm *Runtime) {
+				defer wg.Done()
+				<-start
+
+				switch id % 6 {
+				case 0:
+					if !asciiString(asciiRaw).StrictEquals(impASCII) {
+						t.Errorf("ascii.StrictEquals(impASCII) = false")
+					}
+					if !impASCII.StrictEquals(asciiString(asciiRaw)) {
+						t.Errorf("impASCII.StrictEquals(ascii) = false")
+					}
+					if asciiString(asciiRaw).StrictEquals(impUni) || impUni.StrictEquals(asciiString(asciiRaw)) {
+						t.Errorf("ascii/unicode StrictEquals unexpectedly true")
+					}
+				case 1:
+					c1 := impASCII.Concat(impASCII2)
+					if c1.String() != asciiRaw+asciiRaw {
+						t.Errorf("Concat(ascii) = %q", c1.String())
+					}
+					c2 := impUni.Concat(impUni2)
+					if c2.String() != unicodeRaw+unicodeRaw {
+						t.Errorf("Concat(uni) = %q", c2.String())
+					}
+				case 2:
+					r := impASCII.Reader()
+					var b strings.Builder
+					for {
+						ch, _, err := r.ReadRune()
+						if err == io.EOF {
+							break
+						}
+						if err != nil {
+							t.Errorf("Reader() error: %v", err)
+							break
+						}
+						b.WriteRune(ch)
+					}
+					if b.String() != asciiRaw {
+						t.Errorf("Reader() = %q, want %q", b.String(), asciiRaw)
+					}
+				case 3:
+					ur := impUni.utf16Reader()
+					var u16 []uint16
+					for {
+						ch, err := ur.readChar()
+						if err == io.EOF {
+							break
+						}
+						if err != nil {
+							t.Errorf("utf16Reader() error: %v", err)
+							break
+						}
+						u16 = append(u16, ch)
+					}
+					if got := string(utf16.Decode(u16)); got != unicodeRaw {
+						t.Errorf("utf16Reader() = %q, want %q", got, unicodeRaw)
+					}
+				case 4:
+					urr := impUni.utf16RuneReader()
+					var u16 []uint16
+					for {
+						ch, _, err := urr.ReadRune()
+						if err == io.EOF {
+							break
+						}
+						if err != nil {
+							t.Errorf("utf16RuneReader() error: %v", err)
+							break
+						}
+						u16 = append(u16, uint16(ch))
+					}
+					if got := string(utf16.Decode(u16)); got != unicodeRaw {
+						t.Errorf("utf16RuneReader() = %q, want %q", got, unicodeRaw)
+					}
+				case 5:
+					vm.Set("sAscii", impASCII)
+					vm.Set("sUni", impUni)
+					resA, err := vm.RunString(`sAscii.normalize("NFC")`)
+					if err != nil {
+						t.Errorf("normalize(ascii) err: %v", err)
+					} else if resA.String() != asciiRaw {
+						t.Errorf("normalize(ascii) = %q", resA.String())
+					}
+					resU, err := vm.RunString(`sUni.normalize("NFD").normalize("NFC")`)
+					if err != nil {
+						t.Errorf("normalize(uni) err: %v", err)
+					} else if resU.String() != unicodeRaw {
+						t.Errorf("normalize(uni) = %q", resU.String())
+					}
+				}
+			}(g, vms[g])
+		}
+		close(start)
+		wg.Wait()
 	}
 }

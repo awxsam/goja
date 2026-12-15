@@ -1010,3 +1010,123 @@ func TestDataViewLengthOverflow32Bit(t *testing.T) {
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
+
+func TestTypedArrayCrossTypeOverlapAndSliceSpecies(t *testing.T) {
+	const SCRIPT = `
+	function assertBytesEqual(actual, expected, msg) {
+		assert.sameValue(actual.length, expected.length, msg + " length");
+		for (let i = 0; i < expected.length; i++) {
+			assert.sameValue(actual[i], expected[i], msg + " idx " + i);
+		}
+	}
+
+	// 1a. Cross-type same elemSize (Int32Array vs Uint32Array): forward & backward overlap
+	{
+		const ab = new ArrayBuffer(24);
+		const src = new Uint32Array(ab, 0, 4);
+		src.set([10, 20, 30, 40]);
+		const dst = new Int32Array(ab, 4, 4);
+		dst.set(src);
+		assertBytesEqual(dst, [10, 20, 30, 40], "same-elem forward overlap");
+	}
+	{
+		const ab = new ArrayBuffer(24);
+		const src = new Uint32Array(ab, 4, 4);
+		src.set([10, 20, 30, 40]);
+		const dst = new Int32Array(ab, 0, 4);
+		dst.set(src);
+		assertBytesEqual(dst, [10, 20, 30, 40], "same-elem backward overlap");
+	}
+
+	// 1b. Cross-type ta.elemSize < src.elemSize with overlapping ArrayBuffer (matches independent copy)
+	for (const dstByteOffset of [0, 2, 5, 10]) {
+		const ab = new ArrayBuffer(32);
+		const src = new Int32Array(ab, 0, 4);
+		src.set([0x11, 0x22, 0x33, 0x44]);
+		const ta = new Uint8Array(ab, dstByteOffset, 4);
+
+		const refSrc = new Int32Array([0x11, 0x22, 0x33, 0x44]);
+		const refTa = new Uint8Array(4);
+		refTa.set(refSrc);
+
+		ta.set(src);
+		assertBytesEqual(ta, refTa, "ta.elemSize < src.elemSize overlap at byte " + dstByteOffset);
+	}
+
+	// 1c. Cross-type ta.elemSize > src.elemSize with overlapping ArrayBuffer (matches independent copy)
+	for (const srcByteOffset of [0, 2, 4, 5, 10]) {
+		const ab = new ArrayBuffer(32);
+		const src = new Uint8Array(ab, srcByteOffset, 4);
+		src.set([11, 22, 33, 44]);
+		const ta = new Int32Array(ab, 0, 4);
+
+		const refSrc = new Uint8Array([11, 22, 33, 44]);
+		const refTa = new Int32Array(4);
+		refTa.set(refSrc);
+
+		ta.set(src);
+		assertBytesEqual(ta, refTa, "ta.elemSize > src.elemSize overlap at byte " + srcByteOffset);
+	}
+
+	// 2. Cross-type zero-length .set() including buffer-end views
+	{
+		const dst = new Int32Array(0);
+		const src = new Uint8Array(0);
+		dst.set(src, 0);
+
+		const ab = new ArrayBuffer(8);
+		const tailDst = new Int32Array(ab, 8, 0);
+		const tailSrc = new Uint8Array(ab, 8, 0);
+		tailDst.set(tailSrc, 0);
+		assert.sameValue(tailDst.length, 0, "tail zero-length set");
+	}
+
+	// 3a. TypedArray.prototype.slice with @@species returning forward-overlapping view on same ArrayBuffer
+	{
+		const ab = new ArrayBuffer(16);
+		const src = new Uint8Array(ab, 0, 8);
+		src.set([1, 2, 3, 4, 5, 6, 7, 8]);
+		src.constructor = {
+			[Symbol.species]: function(len) {
+				return new Uint8Array(ab, 2, len);
+			}
+		};
+		const res = src.slice(0, 6);
+		assert.sameValue(res.buffer, ab, "species forward slice shares buffer");
+		// Forward byte copy per ECMA-262: bytes [2,3] get [1,2], then subsequent reads from [2..] see [1,2,...]
+		assertBytesEqual(res, [1, 2, 1, 2, 1, 2], "species forward overlap");
+	}
+
+	// 3b. TypedArray.prototype.slice with @@species returning backward-overlapping view on same ArrayBuffer
+	{
+		const ab = new ArrayBuffer(16);
+		const src = new Uint8Array(ab, 2, 6);
+		src.set([10, 20, 30, 40, 50, 60]);
+		src.constructor = {
+			[Symbol.species]: function(len) {
+				return new Uint8Array(ab, 0, len);
+			}
+		};
+		const res = src.slice(0, 6);
+		assert.sameValue(res.buffer, ab, "species backward slice shares buffer");
+		assertBytesEqual(res, [10, 20, 30, 40, 50, 60], "species backward overlap");
+	}
+
+	// 3c. TypedArray.prototype.slice with @@species returning view on different ArrayBuffer
+	{
+		const ab1 = new ArrayBuffer(8);
+		const ab2 = new ArrayBuffer(8);
+		const src = new Uint8Array(ab1, 0, 4);
+		src.set([7, 8, 9, 10]);
+		src.constructor = {
+			[Symbol.species]: function(len) {
+				return new Uint8Array(ab2, 0, len);
+			}
+		};
+		const res = src.slice(0, 4);
+		assert.sameValue(res.buffer, ab2, "species distinct buffer");
+		assertBytesEqual(res, [7, 8, 9, 10], "species distinct buffer copy");
+	}
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}

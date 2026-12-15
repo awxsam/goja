@@ -1084,41 +1084,52 @@ func (r *Runtime) typedArrayProto_set(call FunctionCall) Value {
 				if srcLen == 0 {
 					return _undefined
 				}
-				curSrc := uintptr(unsafe.Pointer(&src.viewedArrayBuf.data[src.offset*src.elemSize]))
-				endSrc := curSrc + uintptr(srcLen*src.elemSize)
-				curDst := uintptr(unsafe.Pointer(&ta.viewedArrayBuf.data[(ta.offset+targetOffset)*ta.elemSize]))
 				dstOffset := ta.offset + targetOffset
 				srcOffset := src.offset
-				if ta.elemSize == src.elemSize {
-					if curDst <= curSrc || curDst >= endSrc {
+				if src.viewedArrayBuf != ta.viewedArrayBuf {
+					for i := 0; i < srcLen; i++ {
+						ta.typedArray.set(dstOffset+i, src.typedArray.get(srcOffset+i))
+					}
+				} else {
+					srcByteStart := srcOffset * src.elemSize
+					srcByteEnd := srcByteStart + srcLen*src.elemSize
+					dstByteStart := dstOffset * ta.elemSize
+					dstByteEnd := dstByteStart + srcLen*ta.elemSize
+					if dstByteEnd <= srcByteStart || dstByteStart >= srcByteEnd {
 						for i := 0; i < srcLen; i++ {
 							ta.typedArray.set(dstOffset+i, src.typedArray.get(srcOffset+i))
 						}
-					} else {
-						for i := srcLen - 1; i >= 0; i-- {
-							ta.typedArray.set(dstOffset+i, src.typedArray.get(srcOffset+i))
-						}
-					}
-				} else {
-					x := int(curDst-curSrc) / (src.elemSize - ta.elemSize)
-					if x < 0 {
-						x = 0
-					} else if x > srcLen {
-						x = srcLen
-					}
-					if ta.elemSize < src.elemSize {
-						for i := x; i < srcLen; i++ {
-							ta.typedArray.set(dstOffset+i, src.typedArray.get(srcOffset+i))
-						}
-						for i := x - 1; i >= 0; i-- {
-							ta.typedArray.set(dstOffset+i, src.typedArray.get(srcOffset+i))
+					} else if ta.elemSize == src.elemSize {
+						if dstByteStart <= srcByteStart {
+							for i := 0; i < srcLen; i++ {
+								ta.typedArray.set(dstOffset+i, src.typedArray.get(srcOffset+i))
+							}
+						} else {
+							for i := srcLen - 1; i >= 0; i-- {
+								ta.typedArray.set(dstOffset+i, src.typedArray.get(srcOffset+i))
+							}
 						}
 					} else {
-						for i := 0; i < x; i++ {
-							ta.typedArray.set(dstOffset+i, src.typedArray.get(srcOffset+i))
+						x := (dstByteStart - srcByteStart) / (src.elemSize - ta.elemSize)
+						if x < 0 {
+							x = 0
+						} else if x > srcLen {
+							x = srcLen
 						}
-						for i := srcLen - 1; i >= x; i-- {
-							ta.typedArray.set(dstOffset+i, src.typedArray.get(srcOffset+i))
+						if ta.elemSize < src.elemSize {
+							for i := x; i < srcLen; i++ {
+								ta.typedArray.set(dstOffset+i, src.typedArray.get(srcOffset+i))
+							}
+							for i := x - 1; i >= 0; i-- {
+								ta.typedArray.set(dstOffset+i, src.typedArray.get(srcOffset+i))
+							}
+						} else {
+							for i := 0; i < x; i++ {
+								ta.typedArray.set(dstOffset+i, src.typedArray.get(srcOffset+i))
+							}
+							for i := srcLen - 1; i >= x; i-- {
+								ta.typedArray.set(dstOffset+i, src.typedArray.get(srcOffset+i))
+							}
 						}
 					}
 				}
@@ -1171,14 +1182,18 @@ func (r *Runtime) typedArrayProto_slice(call FunctionCall) Value {
 				byteCount := count * elemSize
 				dstBuf := dst.viewedArrayBuf.data[dst.offset*dst.elemSize : dst.offset*dst.elemSize+byteCount]
 				srcBuf := ta.viewedArrayBuf.data[(offset+start)*elemSize : (offset+start)*elemSize+byteCount]
-				dstStart := uintptr(unsafe.Pointer(&dstBuf[0]))
-				srcStart := uintptr(unsafe.Pointer(&srcBuf[0]))
-				if dstStart <= srcStart || dstStart >= srcStart+uintptr(byteCount) {
+				if dst.viewedArrayBuf != ta.viewedArrayBuf {
 					copy(dstBuf, srcBuf)
 				} else {
-					// Slices overlap forward, cannot just use copy() here because it's too smart
-					for i := 0; i < byteCount; i++ {
-						dstBuf[i] = srcBuf[i]
+					dstByteStart := dst.offset * dst.elemSize
+					srcByteStart := (offset + start) * elemSize
+					if dstByteStart <= srcByteStart || dstByteStart >= srcByteStart+byteCount {
+						copy(dstBuf, srcBuf)
+					} else {
+						// Slices overlap forward, cannot just use copy() here because it's too smart
+						for i := 0; i < byteCount; i++ {
+							dstBuf[i] = srcBuf[i]
+						}
 					}
 				}
 			}

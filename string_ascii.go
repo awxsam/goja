@@ -278,6 +278,7 @@ func (s asciiString) StrictEquals(other Value) bool {
 	case asciiString:
 		return s == o
 	case *importedString:
+		o.ensureScanned()
 		if o.u == nil {
 			return string(s) == o.s
 		}

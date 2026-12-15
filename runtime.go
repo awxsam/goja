@@ -1951,7 +1951,9 @@ func (r *Runtime) toValue(i interface{}, origValue reflect.Value) Value {
 	case string:
 		if len(i) <= 16 {
 			if u := unistring.Scan(i); u != nil {
-				return &importedString{s: i, u: u, scanned: true}
+				res := &importedString{s: i, u: u}
+				res.scanned.Store(true)
+				return res
 			}
 			return asciiString(i)
 		}

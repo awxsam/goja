@@ -5,6 +5,8 @@ import (
 	"io"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -20,17 +22,18 @@ type importedString struct {
 	s string
 	u unicodeString
 
-	scanned bool
+	scanOnce sync.Once
+	scanned  atomic.Bool
 }
 
 func (i *importedString) scan() {
 	i.u = unistring.Scan(i.s)
-	i.scanned = true
+	i.scanned.Store(true)
 }
 
 func (i *importedString) ensureScanned() {
-	if !i.scanned {
-		i.scan()
+	if !i.scanned.Load() {
+		i.scanOnce.Do(i.scan)
 	}
 }
 
@@ -104,6 +107,7 @@ func (i *importedString) Equals(other Value) bool {
 func (i *importedString) StrictEquals(other Value) bool {
 	switch otherStr := other.(type) {
 	case asciiString:
+		i.ensureScanned()
 		if i.u != nil {
 			return false
 		}
@@ -158,9 +162,9 @@ func (i *importedString) Length() int {
 }
 
 func (i *importedString) Concat(v String) String {
-	if !i.scanned {
+	if !i.scanned.Load() {
 		if v, ok := v.(*importedString); ok {
-			if !v.scanned {
+			if !v.scanned.Load() {
 				return &importedString{s: i.s + v.s}
 			}
 		}
@@ -189,7 +193,7 @@ func (i *importedString) CompareTo(v String) int {
 }
 
 func (i *importedString) Reader() io.RuneReader {
-	if i.scanned {
+	if i.scanned.Load() {
 		if i.u != nil {
 			return i.u.Reader()
 		}
@@ -235,7 +239,7 @@ func (s *stringUtf16Reader) ReadRune() (r rune, size int, err error) {
 }
 
 func (i *importedString) utf16Reader() utf16Reader {
-	if i.scanned {
+	if i.scanned.Load() {
 		if i.u != nil {
 			return i.u.utf16Reader()
 		}
@@ -247,7 +251,7 @@ func (i *importedString) utf16Reader() utf16Reader {
 }
 
 func (i *importedString) utf16RuneReader() io.RuneReader {
-	if i.scanned {
+	if i.scanned.Load() {
 		if i.u != nil {
 			return i.u.utf16RuneReader()
 		}
